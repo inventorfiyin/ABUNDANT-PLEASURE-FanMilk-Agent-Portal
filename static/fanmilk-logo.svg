@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 64" width="220" height="64">
+  <defs>
+    <linearGradient id="fmBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#0f2544"/>
+    </linearGradient>
+    <linearGradient id="fmGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="4" width="216" height="56" rx="14" fill="url(#fmBlue)" stroke="#38bdf8" stroke-width="2"/>
+  <circle cx="34" cy="32" r="20" fill="#ffffff"/>
+  <path d="M24 35 C24 23, 44 23, 44 35 Z" fill="#e11d48"/>
+  <path d="M27 35 L34 48 L41 35 Z" fill="url(#fmGold)"/>
+  <circle cx="34" cy="24" r="5" fill="#38bdf8"/>
+  <text x="64" y="31" font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="22" fill="#ffffff" letter-spacing="1">FANMILK</text>
+  <text x="65" y="47" font-family="Segoe UI, Arial, sans-serif" font-weight="700" font-size="10.5" fill="#fde047" letter-spacing="1.4">ABUNDANT PLEASURE</text>
+</svg>

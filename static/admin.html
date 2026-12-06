@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Portal | ABUNDANT PLEASURE</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <img src="/fanmilk-logo.jpg" alt="FanMilk Abundant Pleasure Logo" class="brand-logo" />
+        <div>
+          <h1>ABUNDANT PLEASURE — Admin</h1>
+          <p id="adminIdentity">Private portal: inventory, product images, bank confirmations &amp; audit trail</p>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <a href="/" class="btn btn-outline btn-sm">← Back to Storefront</a>
+        <button id="logoutBtn" class="btn btn-light btn-sm" style="display:none;">Log Out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container" style="padding-top:24px;padding-bottom:50px;">
+    <!-- Login Card -->
+    <section id="loginCard" class="panel-card" style="max-width:440px;margin:50px auto;">
+      <h2 style="margin-bottom:8px;">Admin Sign In</h2>
+      <p style="font-size:0.88rem;color:var(--muted);margin-bottom:16px;">
+        Only the Owner or permitted staff emails can access this portal. Every action is logged.
+      </p>
+      <form id="loginForm">
+        <div class="form-group">
+          <label for="adminEmail">Admin Email</label>
+          <input id="adminEmail" type="email" placeholder="owner@abundantpleasure.com" required />
+        </div>
+        <div class="form-group">
+          <label for="adminPin">PIN / Password</label>
+          <input id="adminPin" type="password" placeholder="Default Owner PIN: owner123" required />
+        </div>
+        <button type="submit" class="btn btn-navy" style="width:100%;">Unlock Admin Dashboard</button>
+      </form>
+    </section>
+
+    <!-- Dashboard -->
+    <section id="dashboard" style="display:none;">
+      <div class="admin-tabs">
+        <button class="pill active" data-tab="ordersTab" id="tabBtnOrders">Orders &amp; Bank Confirmations</button>
+        <button class="pill" data-tab="productsTab" id="tabBtnProducts">Products &amp; Stock</button>
+        <button class="pill" data-tab="customersTab" id="tabBtnCustomers">Saved Regular Customers</button>
+        <button class="pill" data-tab="chatTab" id="tabBtnChat">Live Chat Inbox</button>
+        <button class="pill" data-tab="settingsTab" id="tabBtnSettings">Bank &amp; Business Settings</button>
+        <button class="pill" data-tab="staffAuditTab" id="tabBtnOwner" style="display:none;background:#fef3c7;color:#92400e;border-color:#f59e0b;">👑 Owner: Staff &amp; Audit Log</button>
+      </div>
+
+      <!-- Orders Tab -->
+      <div id="ordersTab" class="tab-panel panel-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+          <h3>Wholesale Orders &amp; Direct Transfer Verification</h3>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="exportOrdersCsvBtn" class="btn btn-light btn-sm">Export Excel (CSV)</button>
+            <button id="exportOrdersPdfBtn" class="btn btn-light btn-sm">Export PDF</button>
+            <button id="refreshOrdersBtn" class="btn btn-light btn-sm">Refresh</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order</th>
+                <th>Business &amp; Contact</th>
+                <th>Items</th>
+                <th>Total</th>
+                <th>Payment</th>
+                <th>Fulfillment</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="ordersBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Products Tab -->
+      <div id="productsTab" class="tab-panel" style="display:none;">
+        <div class="panel-card">
+          <h3 style="margin-bottom:12px;">Add New Wholesale Product</h3>
+          <form id="addProductForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;">
+            <select id="pCat" required></select>
+            <input id="pName" placeholder="Product Name" required />
+            <input id="pSku" placeholder="SKU (e.g. FL-5L-MNT)" required />
+            <input id="pUnit" placeholder="Pack Type (Sachet/Cup/Tub)" required />
+            <input id="pUnitsPerBag" type="number" min="1" value="1" placeholder="Units per Bag/Carton" required />
+            <input id="pPrice" type="number" step="0.01" placeholder="Agent Price (per piece)" required />
+            <input id="pQty" type="number" placeholder="Available Qty" required />
+            <input id="pMin" type="number" value="1" placeholder="Min Order Qty" required />
+            <input id="pBadge" placeholder="Badge (optional)" />
+            <input id="pImageUrl" placeholder="Image URL (or upload below)" />
+            <input id="pImageFile" type="file" accept="image/*" title="Upload product image" />
+            <input id="pDesc" placeholder="Short description" style="grid-column:1/-1;" />
+            <button type="submit" class="btn btn-primary" style="grid-column:1/-1;">Add Product</button>
+          </form>
+        </div>
+
+        <div class="panel-card">
+          <h3 style="margin-bottom:12px;">Add Category</h3>
+          <form id="addCategoryForm" style="display:flex;gap:10px;flex-wrap:wrap;">
+            <input id="cName" placeholder="Category Name" required style="flex:1;min-width:200px;" />
+            <input id="cDesc" placeholder="Description" style="flex:2;min-width:240px;" />
+            <button type="submit" class="btn btn-navy">Create Category</button>
+          </form>
+        </div>
+
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+            <h3>Current Inventory &amp; Stock Quantities</h3>
+            <div style="display:flex;gap:8px;">
+              <button id="exportProductsCsvBtn" class="btn btn-light btn-sm">Export Excel (CSV)</button>
+              <button id="exportProductsPdfBtn" class="btn btn-light btn-sm">Export PDF</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Image</th>
+                  <th>Product</th>
+                  <th>Category</th>
+                  <th>Units/Bag</th>
+                  <th>Agent Price (Pc)</th>
+                  <th>Available (Pcs)</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="productsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Customers Tab -->
+      <div id="customersTab" class="tab-panel" style="display:none;">
+        <div class="panel-card">
+          <h3 style="margin-bottom:12px;">Add / Update Regular Mall or Supermarket</h3>
+          <form id="addCustomerForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+            <input id="custBiz" placeholder="Business / Mall Name" required />
+            <input id="custEmail" type="email" placeholder="Email" required />
+            <input id="custPhone" placeholder="Phone" required />
+            <input id="custLoc" placeholder="Delivery Location" required />
+            <input id="custNotes" placeholder="Delivery notes (optional)" style="grid-column:1/-1;" />
+            <button type="submit" class="btn btn-primary" style="grid-column:1/-1;">Save Regular Customer</button>
+          </form>
+        </div>
+        <div class="panel-card">
+          <h3 style="margin-bottom:12px;">Saved Regular Customers (Private — Hidden from Storefront)</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Business</th>
+                  <th>Email</th>
+                  <th>Phone</th>
+                  <th>Location</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="customersBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Chat Tab -->
+      <div id="chatTab" class="tab-panel panel-card" style="display:none;">
+        <h3 style="margin-bottom:14px;">Customer Live Chat &amp; AI Escalations</h3>
+        <div id="chatSessionsList" style="display:grid;gap:14px;"></div>
+      </div>
+
+      <!-- Settings Tab -->
+      <div id="settingsTab" class="tab-panel panel-card" style="display:none;">
+        <h3 style="margin-bottom:14px;">Bank Account &amp; Business Info</h3>
+        <form id="settingsForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">
+          <div class="form-group"><label>Business Name</label><input id="sBiz" required /></div>
+          <div class="form-group"><label>Tagline</label><input id="sTagline" /></div>
+          <div class="form-group"><label>Bank Name</label><input id="sBank" /></div>
+          <div class="form-group"><label>Account Name</label><input id="sAccName" /></div>
+          <div class="form-group"><label>Account Number</label><input id="sAccNum" /></div>
+          <div class="form-group"><label>Currency Symbol</label><input id="sCurr" required /></div>
+          <div class="form-group"><label>Contact Phone</label><input id="sPhone" /></div>
+          <div class="form-group"><label>Contact Email</label><input id="sEmail" /></div>
+          <div class="form-group" style="grid-column:1/-1;"><label>Delivery Note</label><input id="sDelivery" /></div>
+          <div style="grid-column:1/-1;display:flex;gap:10px;flex-wrap:wrap;">
+            <button type="submit" class="btn btn-navy" style="flex:1;">Save Settings</button>
+            <button type="button" id="deleteBankBtn" class="btn btn-danger">Delete Bank Details</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Owner-Only Staff Permissions & Audit Log Tab -->
+      <div id="staffAuditTab" class="tab-panel" style="display:none;">
+        <div class="panel-card">
+          <h3 style="margin-bottom:10px;">Owner Account (Mum — Overall Access)</h3>
+          <form id="ownerProfileForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+            <input id="ownerName" placeholder="Owner Name" required />
+            <input id="ownerEmail" type="email" placeholder="Owner Email" required />
+            <input id="ownerPin" type="password" placeholder="New PIN (leave blank to keep current)" />
+            <button type="submit" class="btn btn-navy">Update Owner Account</button>
+          </form>
+        </div>
+
+        <div class="panel-card">
+          <h3 style="margin-bottom:10px;">Permit New Staff Admin Email</h3>
+          <form id="addStaffForm" style="display:grid;gap:12px;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;">
+              <input id="staffName" placeholder="Staff Full Name" required />
+              <input id="staffEmail" type="email" placeholder="Staff Email" required />
+              <input id="staffPin" type="password" placeholder="Staff PIN" required />
+            </div>
+            <div id="newStaffPerms" style="display:flex;flex-wrap:wrap;gap:12px;font-size:0.86rem;"></div>
+            <button type="submit" class="btn btn-primary" style="max-width:260px;">Permit Staff Admin</button>
+          </form>
+        </div>
+
+        <div class="panel-card">
+          <h3 style="margin-bottom:12px;">Permitted Staff Admins &amp; Controls</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Staff</th>
+                  <th>Permissions (Controlled by Owner)</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="staffBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+            <h3>Full Admin Audit Log (Every Action Tracked)</h3>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button id="exportAuditCsvBtn" class="btn btn-light btn-sm">Export Excel (CSV)</button>
+              <button id="exportAuditPdfBtn" class="btn btn-light btn-sm">Export PDF</button>
+              <input id="auditFilter" type="search" placeholder="Filter by staff email, action, or SKU..." style="max-width:260px;" />
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height:420px;overflow-y:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Admin Email</th>
+                  <th>Role</th>
+                  <th>Action</th>
+                  <th>Target</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="auditBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/admin.js"></script>
+</body>
+</html>

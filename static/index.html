@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ABUNDANT PLEASURE | FanMilk Wholesale Ice Cream</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <img src="/fanmilk-logo.jpg" alt="FanMilk Abundant Pleasure Logo" class="brand-logo" />
+        <div>
+          <h1 id="brandName">ABUNDANT PLEASURE</h1>
+          <p id="brandTagline">Official FanMilk Registered Agent Wholesale Portal</p>
+        </div>
+      </div>
+      <div class="nav-actions">
+        <button id="openCartBtn" class="btn btn-primary">
+          Cart <span id="cartCount" class="cart-badge">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="hero">
+    <div class="container hero-grid">
+      <div>
+        <h2>FanMilk Agent Wholesale Portal</h2>
+        <p id="deliveryNote">
+          Agent wholesale orders: buy by individual pieces or full bags/cartons at official Agent Price + VAT.
+        </p>
+      </div>
+      <div class="hero-card">
+        <h3>Direct Bank Transfer — Zero Gateway Fees</h3>
+        <ul>
+          <li>✓ Choose Pieces or Bag/Carton on any FanMilk product</li>
+          <li>✓ Minimum order is just 1 piece or 1 bag</li>
+          <li>✓ Transfer directly to our business bank account</li>
+          <li>✓ Instant AI &amp; Live Chat contact once payment is confirmed</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <main class="container">
+    <div class="controls">
+      <div id="categoryPills" class="category-pills"></div>
+      <div class="search-box">
+        <input id="searchInput" type="search" placeholder="Search flavor, SKU, or pack..." />
+      </div>
+    </div>
+
+    <div id="productGrid" class="product-grid"></div>
+
+    <section class="tracker-bar">
+      <div>
+        <strong>Track Existing Wholesale Order</strong>
+        <p style="font-size:0.84rem;color:var(--muted);">Enter your Order Code (e.g. ORD-1001) to check bank payment confirmation &amp; dispatch status.</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;min-width:290px;">
+        <input id="trackOrderInput" type="text" placeholder="ORD-1001" style="width:150px;" />
+        <button id="trackOrderBtn" class="btn btn-navy btn-sm">Check Status</button>
+      </div>
+      <div id="trackOrderResult" style="width:100%;display:none;"></div>
+    </section>
+  </main>
+
+  <!-- Cart & Checkout Drawer -->
+  <div id="cartDrawerBackdrop" class="drawer-backdrop">
+    <aside class="drawer">
+      <div class="drawer-header">
+        <h3 id="drawerTitle">Wholesale Order Cart</h3>
+        <button id="closeCartBtn" class="btn btn-light btn-sm">Close</button>
+      </div>
+
+      <div id="cartView">
+        <div id="cartItems"></div>
+        <div style="display:flex;justify-content:space-between;font-weight:800;font-size:1.1rem;margin:14px 0;">
+          <span>Total Amount</span>
+          <span id="cartTotal">₦0</span>
+        </div>
+
+        <hr style="border:none;border-top:1px solid var(--border);margin:14px 0;" />
+
+        <form id="checkoutForm">
+          <div class="form-group">
+            <label for="businessName">Agent / Business Name *</label>
+            <input id="businessName" required placeholder="e.g. Adebayo Cold Store" />
+          </div>
+          <div class="form-group">
+            <label for="customerEmail">Agent Email *</label>
+            <input id="customerEmail" type="email" required placeholder="agent@business.com" />
+          </div>
+          <div class="form-group">
+            <label for="customerPhone">Phone Number *</label>
+            <input id="customerPhone" type="tel" required placeholder="+234 803 000 0000" />
+          </div>
+          <div class="form-group">
+            <label for="customerLocation">Delivery Location / Address *</label>
+            <textarea id="customerLocation" rows="2" required placeholder="Shop / depot address, city"></textarea>
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:14px;cursor:pointer;">
+            <input id="saveRegular" type="checkbox" checked style="width:auto;" />
+            Save business details for fast repeat orders
+          </label>
+          <button type="submit" class="btn btn-primary" style="width:100%;">
+            Place Order &amp; Get Bank Transfer Details
+          </button>
+        </form>
+      </div>
+
+      <!-- Direct Bank Transfer View -->
+      <div id="paymentView" style="display:none;">
+        <div class="bank-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>Order <span id="payOrderCode"></span></strong>
+            <span id="payStatusPill" class="status-pill status-awaiting_transfer">Awaiting Transfer</span>
+          </div>
+          <p style="font-size:0.85rem;color:var(--muted);">
+            Please transfer the exact total directly into our bank account below. No Paystack or card fees.
+          </p>
+          <div class="bank-row"><span>Bank Name</span><strong id="payBankName"></strong></div>
+          <div class="bank-row"><span>Account Name</span><strong id="payAccountName"></strong></div>
+          <div class="bank-row"><span>Account Number</span><strong id="payAccountNumber"></strong></div>
+          <div class="bank-row"><span>Exact Amount</span><strong id="payAmount"></strong></div>
+        </div>
+
+        <div id="transferConfirmBox" style="margin-top:14px;">
+          <div class="form-group">
+            <label for="transferRef">Transfer Reference / Sender Name (optional)</label>
+            <input id="transferRef" placeholder="e.g. Palms Mall - NIP Ref 849201" />
+          </div>
+          <button id="markTransferredBtn" class="btn btn-success" style="width:100%;">
+            I Have Sent the Transfer
+          </button>
+        </div>
+
+        <div id="confirmedBanner" style="display:none;margin-top:14px;padding:14px;border-radius:12px;background:#d1fae5;color:#065f46;font-size:0.9rem;">
+          <strong>Payment Confirmed!</strong> Your bank transfer has been verified by our admin. Check the live chat below for your delivery confirmation message.
+        </div>
+
+        <button id="newOrderBtn" class="btn btn-light" style="width:100%;margin-top:12px;">
+          Start Another Order
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- AI & Live Chat Widget -->
+  <button id="chatFab" class="btn btn-navy chat-fab">💬 AI &amp; Live Support</button>
+  <section id="chatPanel" class="chat-panel">
+    <div class="chat-header">
+      <div>
+        <strong style="font-size:0.95rem;">Wholesale AI &amp; Live Chat</strong>
+        <div style="font-size:0.72rem;color:#cbd5e1;">Instant AI answers + Direct Admin contact</div>
+      </div>
+      <button id="closeChatBtn" class="btn btn-outline btn-sm">✕</button>
+    </div>
+    <div id="chatMessages" class="chat-messages"></div>
+    <form id="chatForm" class="chat-input-row">
+      <input id="chatInput" placeholder="Ask about stock, bank transfer, or ORD-1001..." required />
+      <button type="submit" class="btn btn-primary btn-sm">Send</button>
+    </form>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>

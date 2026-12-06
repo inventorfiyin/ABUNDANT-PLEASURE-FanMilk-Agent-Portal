@@ -1,0 +1,4 @@
+wholesale.db
+__pycache__/
+*.pyc
+.vercel
