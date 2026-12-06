@@ -383,6 +383,10 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 conn.close()
             return
 
+        if path.startswith("/api/"):
+            self.send_json({"error": "API endpoint not found"}, HTTPStatus.NOT_FOUND)
+            return
+
         if path in ("/admin", "/admin.html"):
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
             return

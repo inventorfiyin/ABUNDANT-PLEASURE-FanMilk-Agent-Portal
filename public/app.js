@@ -27,19 +27,27 @@ function fmtMoney(amount) {
 }
 
 async function fetchStorefront() {
-  const res = await fetch("/api/storefront");
-  const data = await res.json();
-  state.settings = data.settings || {};
-  state.categories = data.categories || [];
-  state.products = data.products || [];
+  try {
+    const res = await fetch("/api/storefront");
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const data = await res.json();
+    state.settings = data.settings || {};
+    state.categories = data.categories || [];
+    state.products = data.products || [];
 
-  document.getElementById("brandName").textContent = state.settings.business_name || "ABUNDANT PLEASURE";
-  document.getElementById("brandTagline").textContent = state.settings.tagline || "";
-  document.getElementById("deliveryNote").textContent = state.settings.delivery_note || "";
+    document.getElementById("brandName").textContent = state.settings.business_name || "ABUNDANT PLEASURE";
+    document.getElementById("brandTagline").textContent = state.settings.tagline || "";
+    document.getElementById("deliveryNote").textContent = state.settings.delivery_note || "";
 
-  renderCategories();
-  renderProducts();
-  renderCart();
+    renderCategories();
+    renderProducts();
+    renderCart();
+  } catch (err) {
+    document.getElementById("productGrid").innerHTML =
+      `<div class="panel-card" style="grid-column:1/-1;text-align:center;color:var(--berry);">Could not load product menu (${escapeHtml(err.message)}). Please refresh.</div>`;
+  }
 }
 
 function renderCategories() {
@@ -437,6 +445,10 @@ document.getElementById("trackOrderBtn").addEventListener("click", async () => {
 
 document.getElementById("chatFab").addEventListener("click", () => {
   document.getElementById("chatPanel").classList.toggle("open");
+  loadChat();
+});
+document.getElementById("navSupportBtn")?.addEventListener("click", () => {
+  document.getElementById("chatPanel").classList.add("open");
   loadChat();
 });
 document.getElementById("closeChatBtn").addEventListener("click", () => {
