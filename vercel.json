@@ -2,10 +2,6 @@
   "version": 2,
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index.py" },
-    { "source": "/ap-admin-portal-9482", "destination": "/static/admin.html" },
-    { "source": "/admin", "destination": "/api/index.py" },
-    { "source": "/admin.html", "destination": "/api/index.py" },
-    { "source": "/", "destination": "/static/index.html" },
-    { "source": "/(.*)", "destination": "/static/$1" }
+    { "source": "/ap-admin-portal-9482", "destination": "/ap-admin-portal-9482.html" }
   ]
 }

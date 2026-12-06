@@ -1,6 +1,7 @@
+import io
 import os
 import sys
-from http.server import BaseHTTPRequestHandler
+from http import HTTPStatus
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
@@ -9,75 +10,71 @@ if ROOT_DIR not in sys.path:
 from db import init_db
 from wholesale_server import STATIC_DIR, WholesaleHandler
 
-init_db()
 
+def app(environ, start_response):
+    """Standard WSGI entrypoint for Vercel Python Serverless Functions."""
+    init_db()
 
-class handler(BaseHTTPRequestHandler):
-    directory = STATIC_DIR
+    method = environ.get("REQUEST_METHOD", "GET").upper()
+    path = environ.get("PATH_INFO", "/")
+    query = environ.get("QUERY_STRING", "")
+    full_path = f"{path}?{query}" if query else path
 
-    def log_message(self, format, *args):
+    headers = {}
+    for key, val in environ.items():
+        if key.startswith("HTTP_"):
+            hdr_name = key[5:].replace("_", "-").title()
+            headers[hdr_name] = val
+    if environ.get("CONTENT_TYPE"):
+        headers["Content-Type"] = environ["CONTENT_TYPE"]
+    if environ.get("CONTENT_LENGTH"):
+        headers["Content-Length"] = environ["CONTENT_LENGTH"]
+
+    try:
+        content_len = int(environ.get("CONTENT_LENGTH") or 0)
+    except ValueError:
+        content_len = 0
+    body_bytes = environ["wsgi.input"].read(content_len) if content_len > 0 and "wsgi.input" in environ else b""
+
+    h = WholesaleHandler.__new__(WholesaleHandler)
+    h.directory = STATIC_DIR
+    h.path = full_path
+    h.headers = headers
+    h.rfile = io.BytesIO(body_bytes)
+    h.wfile = io.BytesIO()
+
+    status_code = [200]
+    resp_headers = []
+
+    def send_response(code, message=None):
+        status_code[0] = int(code)
+
+    def send_header(k, v):
+        resp_headers.append((k, str(v)))
+
+    def end_headers():
         pass
 
-    def do_GET(self):
-        init_db()
-        WholesaleHandler.do_GET(self)
+    def send_error(code, message=None):
+        status_code[0] = int(code)
+        resp_headers.append(("Content-Type", "application/json; charset=utf-8"))
+        h.wfile.write(f'{{"error":"{message or "Error"}"}}'.encode("utf-8"))
 
-    def do_POST(self):
-        init_db()
-        WholesaleHandler.do_POST(self)
+    h.send_response = send_response
+    h.send_header = send_header
+    h.end_headers = end_headers
+    h.send_error = send_error
 
-    def do_PUT(self):
-        init_db()
-        WholesaleHandler.do_PUT(self)
+    fn = getattr(h, f"do_{method}", None)
+    if fn is None:
+        start_response("405 Method Not Allowed", [("Content-Type", "application/json")])
+        return [b'{"error":"Method not allowed"}']
 
-    def do_DELETE(self):
-        init_db()
-        WholesaleHandler.do_DELETE(self)
+    fn()
 
-    def send_json(self, payload, status=200):
-        WholesaleHandler.send_json(self, payload, status)
-
-    def read_json_body(self):
-        return WholesaleHandler.read_json_body(self)
-
-    def current_admin(self):
-        return WholesaleHandler.current_admin(self)
-
-    def require_admin(self, perm=None):
-        return WholesaleHandler.require_admin(self, perm)
-
-    def require_owner(self):
-        return WholesaleHandler.require_owner(self)
-
-    def handle_create_order(self, body):
-        WholesaleHandler.handle_create_order(self, body)
-
-    def handle_mark_transferred(self, body):
-        WholesaleHandler.handle_mark_transferred(self, body)
-
-    def handle_customer_chat(self, body):
-        WholesaleHandler.handle_customer_chat(self, body)
-
-    def handle_admin_create_product(self, body, admin):
-        WholesaleHandler.handle_admin_create_product(self, body, admin)
-
-    def handle_admin_update_product(self, pid, body, admin):
-        WholesaleHandler.handle_admin_update_product(self, pid, body, admin)
-
-    def handle_admin_confirm_payment(self, order_id, admin):
-        WholesaleHandler.handle_admin_confirm_payment(self, order_id, admin)
-
-    def handle_admin_order_status(self, order_id, body, admin):
-        WholesaleHandler.handle_admin_order_status(self, order_id, body, admin)
-
-    def handle_admin_upload_image(self, body, admin):
-        WholesaleHandler.handle_admin_upload_image(self, body, admin)
-
-    def handle_admin_save_customer(self, body, admin):
-        WholesaleHandler.handle_admin_save_customer(self, body, admin)
-
-    def handle_owner_create_staff(self, body, admin):
-        WholesaleHandler.handle_owner_create_staff(self, body, admin)
-
-    def handle_owner_update_staff(self, staff_id, body, admin):
-        WholesaleHandler.handle_owner_update_staff(self, staff_id, body, admin)
+    try:
+        phrase = HTTPStatus(status_code[0]).phrase
+    except ValueError:
+        phrase = "OK"
+    start_response(f"{status_code[0]} {phrase}", resp_headers)
+    return [h.wfile.getvalue()]

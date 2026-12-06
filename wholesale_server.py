@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 from db import ALL_PERMISSIONS, get_connection, hash_pin, init_db
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-STATIC_DIR = os.path.join(BASE_DIR, "static")
+STATIC_DIR = os.path.join(BASE_DIR, "public")
 UPLOAD_DIR = "/tmp/uploads" if os.environ.get("VERCEL") else os.path.join(STATIC_DIR, "images", "uploads")
 ADMIN_ROUTE = os.environ.get("ADMIN_ROUTE", "/ap-admin-portal-9482")
 ADMIN_SECRET = os.environ.get("ADMIN_SECRET", "abundant-pleasure-hmac-secret-2026").encode("utf-8")
@@ -387,7 +387,7 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND, "Not Found")
             return
         if path == ADMIN_ROUTE:
-            self.path = "/admin.html"
+            self.path = "/ap-admin-portal-9482.html"
         elif path == "/":
             self.path = "/index.html"
 
