@@ -2,12 +2,16 @@ import hashlib
 import json
 import os
 import sqlite3
+import urllib.error
+import urllib.request
 from datetime import datetime
 
 if os.environ.get("VERCEL"):
     DB_PATH = "/tmp/wholesale.db"
 else:
     DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wholesale.db")
+
+_DB_INITIALIZED = False
 
 ALL_PERMISSIONS = [
     "confirm_payments",
@@ -23,7 +27,170 @@ def hash_pin(pin: str) -> str:
     return hashlib.sha256(pin.strip().encode("utf-8")).hexdigest()
 
 
+class TursoRow(dict):
+    """Row supporting both row['col'] and row[0] indexing like sqlite3.Row."""
+
+    def __init__(self, cols, values):
+        super().__init__(zip(cols, values))
+        self._values = list(values)
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
+
+
+def _to_hrana_arg(val):
+    if val is None:
+        return {"type": "null"}
+    if isinstance(val, bool):
+        return {"type": "integer", "value": "1" if val else "0"}
+    if isinstance(val, int):
+        return {"type": "integer", "value": str(val)}
+    if isinstance(val, float):
+        return {"type": "float", "value": val}
+    return {"type": "text", "value": str(val)}
+
+
+def _from_hrana_val(cell):
+    if not cell or cell.get("type") == "null":
+        return None
+    t = cell.get("type")
+    v = cell.get("value")
+    if t == "integer":
+        return int(v)
+    if t == "float":
+        return float(v)
+    if t == "blob":
+        return v
+    return v
+
+
+class TursoCursor:
+    def __init__(self, conn, rows=None, lastrowid=None):
+        self._conn = conn
+        self._rows = rows or []
+        self._idx = 0
+        self.lastrowid = lastrowid
+
+    def execute(self, sql, params=()):
+        return self._conn.execute(sql, params)
+
+    def executemany(self, sql, seq_of_params):
+        return self._conn.executemany(sql, seq_of_params)
+
+    def executescript(self, script):
+        return self._conn.executescript(script)
+
+    def fetchone(self):
+        if self._idx >= len(self._rows):
+            return None
+        row = self._rows[self._idx]
+        self._idx += 1
+        return row
+
+    def fetchall(self):
+        rest = self._rows[self._idx :]
+        self._idx = len(self._rows)
+        return rest
+
+
+class TursoConnection:
+    """Pure-stdlib HTTP client for Turso / libSQL Hrana v2 pipeline API."""
+
+    def __init__(self, url, auth_token):
+        http_url = url.strip()
+        if http_url.startswith("libsql://"):
+            http_url = "https://" + http_url[len("libsql://") :]
+        self.endpoint = http_url.rstrip("/") + "/v2/pipeline"
+        self.auth_token = auth_token.strip()
+
+    def _pipeline(self, statements):
+        reqs = []
+        for sql, params in statements:
+            reqs.append(
+                {
+                    "type": "execute",
+                    "stmt": {
+                        "sql": sql,
+                        "args": [_to_hrana_arg(p) for p in (params or ())],
+                    },
+                }
+            )
+        reqs.append({"type": "close"})
+        body = json.dumps({"requests": reqs}).encode("utf-8")
+        req = urllib.request.Request(
+            self.endpoint,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {self.auth_token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"Turso HTTP {e.code}: {err_body}") from e
+
+        cursors = []
+        for item in data.get("results", []):
+            if item.get("type") == "error":
+                msg = item.get("error", {}).get("message", "Turso SQL error")
+                if "UNIQUE" in msg.upper() or "CONSTRAINT" in msg.upper():
+                    raise sqlite3.IntegrityError(msg)
+                raise sqlite3.OperationalError(msg)
+            res = item.get("response", {}).get("result")
+            if res is None:
+                continue
+            cols = [c["name"] for c in res.get("cols", [])]
+            parsed_rows = [
+                TursoRow(cols, [_from_hrana_val(cell) for cell in r])
+                for r in res.get("rows", [])
+            ]
+            lrid = res.get("last_insert_rowid")
+            cursors.append(TursoCursor(self, parsed_rows, int(lrid) if lrid is not None else None))
+        return cursors
+
+    def cursor(self):
+        return TursoCursor(self)
+
+    def execute(self, sql, params=()):
+        norm = sql.strip().upper()
+        if norm in ("BEGIN", "BEGIN IMMEDIATE", "COMMIT", "ROLLBACK") or norm.startswith("PRAGMA"):
+            return TursoCursor(self)
+        return self._pipeline([(sql, params)])[0]
+
+    def executemany(self, sql, seq_of_params):
+        stmts = [(sql, p) for p in seq_of_params]
+        if not stmts:
+            return TursoCursor(self)
+        return self._pipeline(stmts)[-1]
+
+    def executescript(self, script):
+        stmts = [(s.strip(), ()) for s in script.split(";") if s.strip()]
+        if stmts:
+            self._pipeline(stmts)
+        return TursoCursor(self)
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def close(self):
+        pass
+
+
 def get_connection():
+    turso_url = os.environ.get("TURSO_DATABASE_URL", "").strip()
+    turso_token = os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+    if turso_url and turso_token:
+        return TursoConnection(turso_url, turso_token)
+
     conn = sqlite3.connect(DB_PATH, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -124,7 +291,10 @@ def seed_fanmilk_catalog(cur):
         )
 
 
-def init_db():
+def init_db(force=False):
+    global _DB_INITIALIZED
+    if _DB_INITIALIZED and not force:
+        return
     conn = get_connection()
     cur = conn.cursor()
 
@@ -289,6 +459,7 @@ def init_db():
 
     conn.commit()
     conn.close()
+    _DB_INITIALIZED = True
 
 
 if __name__ == "__main__":

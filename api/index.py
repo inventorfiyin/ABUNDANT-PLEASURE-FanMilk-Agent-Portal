@@ -2,6 +2,7 @@ import io
 import os
 import sys
 from http import HTTPStatus
+from urllib.parse import parse_qs, urlencode
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT_DIR not in sys.path:
@@ -16,8 +17,14 @@ def app(environ, start_response):
     init_db()
 
     method = environ.get("REQUEST_METHOD", "GET").upper()
-    path = environ.get("PATH_INFO", "/")
-    query = environ.get("QUERY_STRING", "")
+    raw_query = environ.get("QUERY_STRING", "")
+    qs = parse_qs(raw_query, keep_blank_values=True)
+    if "__path" in qs:
+        path = qs.pop("__path")[0]
+        query = urlencode(qs, doseq=True)
+    else:
+        path = environ.get("PATH_INFO", "/")
+        query = raw_query
     full_path = f"{path}?{query}" if query else path
 
     headers = {}
