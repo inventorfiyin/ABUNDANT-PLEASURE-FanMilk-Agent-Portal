@@ -159,7 +159,7 @@ class TursoConnection:
 
     def execute(self, sql, params=()):
         norm = sql.strip().upper()
-        if norm in ("BEGIN", "BEGIN IMMEDIATE", "COMMIT", "ROLLBACK") or norm.startswith("PRAGMA"):
+        if norm in ("BEGIN", "BEGIN IMMEDIATE", "COMMIT", "ROLLBACK") or norm.startswith("PRAGMA FOREIGN_KEYS"):
             return TursoCursor(self)
         return self._pipeline([(sql, params)])[0]
 
