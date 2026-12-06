@@ -425,6 +425,7 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
 
                 payload = {
                     "current_admin": admin,
+                    "db_mode": "turso" if (os.environ.get("TURSO_DATABASE_URL") and os.environ.get("TURSO_AUTH_TOKEN")) else "local_or_tmp",
                     "all_permissions": ALL_PERMISSIONS,
                     "settings": settings,
                     "categories": categories,
@@ -519,81 +520,6 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                     self.send_json({"error": "Invalid email, PIN, or disabled account"}, HTTPStatus.UNAUTHORIZED)
                     return
 
-                code = f"{secrets.randbelow(1000000):06d}"
-                expires_at = int(time.time()) + 600
-                conn.execute(
-                    "UPDATE admin_login_codes SET used = 1 WHERE LOWER(email) = ? AND used = 0",
-                    (email,),
-                )
-                conn.execute(
-                    """
-                    INSERT INTO admin_login_codes (admin_id, email, code, expires_at, used, created_at)
-                    VALUES (?, ?, ?, ?, 0, ?)
-                    """,
-                    (user["id"], user["email"], code, expires_at, now_iso()),
-                )
-                sent, mail_info = send_email(
-                    user["email"],
-                    "ABUNDANT PLEASURE Admin Login Code",
-                    f"Hello {user['name']},\n\nYour 6-digit Admin login verification code is: {code}\n\nThis code expires in 10 minutes.",
-                )
-                log_audit(
-                    conn,
-                    {"email": user["email"], "name": user["name"], "role": user["role"]},
-                    "LOGIN_CODE_SENT",
-                    user["email"],
-                    f"Email sent={sent} ({mail_info})",
-                )
-                conn.commit()
-                resp = {
-                    "requires_code": True,
-                    "email": user["email"],
-                    "email_sent": sent,
-                    "mail_info": mail_info,
-                }
-                if not smtp_configured():
-                    resp["dev_code"] = code
-                self.send_json(resp)
-            finally:
-                conn.close()
-            return
-
-        if path == "/api/admin/verify-code":
-            email = str(body.get("email", "")).strip().lower()
-            code = str(body.get("code", "")).strip()
-            if not email or not code:
-                self.send_json({"error": "Email and verification code are required"}, HTTPStatus.BAD_REQUEST)
-                return
-            conn = get_connection()
-            try:
-                user = conn.execute(
-                    "SELECT * FROM admin_users WHERE LOWER(email) = ?", (email,)
-                ).fetchone()
-                if not user or not user["is_active"]:
-                    self.send_json({"error": "Account not active"}, HTTPStatus.UNAUTHORIZED)
-                    return
-
-                row = conn.execute(
-                    """
-                    SELECT * FROM admin_login_codes
-                    WHERE LOWER(email) = ? AND used = 0
-                    ORDER BY id DESC LIMIT 1
-                    """,
-                    (email,),
-                ).fetchone()
-                if not row or row["code"] != code or int(row["expires_at"]) < int(time.time()):
-                    log_audit(
-                        conn,
-                        {"email": user["email"], "name": user["name"], "role": user["role"]},
-                        "LOGIN_CODE_FAILED",
-                        user["email"],
-                        "Invalid or expired 6-digit code",
-                    )
-                    conn.commit()
-                    self.send_json({"error": "Invalid or expired verification code"}, HTTPStatus.UNAUTHORIZED)
-                    return
-
-                conn.execute("UPDATE admin_login_codes SET used = 1 WHERE id = ?", (row["id"],))
                 token = create_admin_token(user["id"])
                 admin_info = {
                     "id": user["id"],
@@ -602,7 +528,7 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                     "role": user["role"],
                     "permissions": json.loads(user["permissions_json"] or "[]"),
                 }
-                log_audit(conn, admin_info, "LOGIN_SUCCESS", user["email"], f"Role: {user['role']} (2FA verified)")
+                log_audit(conn, admin_info, "LOGIN_SUCCESS", user["email"], f"Role: {user['role']}")
                 conn.commit()
                 self.send_json({"token": token, "admin": admin_info})
             finally:

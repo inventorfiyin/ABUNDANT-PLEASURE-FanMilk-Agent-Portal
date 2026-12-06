@@ -74,8 +74,14 @@ async function loadOverview() {
   const data = await api("/api/admin/overview");
   adminState.data = data;
   const me = data.current_admin;
+  const dbBadge =
+    data.db_mode === "turso"
+      ? "Turso Cloud DB Connected ✓"
+      : window.location.hostname.includes("vercel.app")
+      ? "WARNING: Temporary /tmp DB (add TURSO_DATABASE_URL & TURSO_AUTH_TOKEN in Vercel!)"
+      : "Local SQLite DB";
   document.getElementById("adminIdentity").textContent =
-    `Signed in as ${me.name} (${me.email}) — ${me.role.toUpperCase()}`;
+    `Signed in as ${me.name} (${me.email}) — ${me.role.toUpperCase()} | ${dbBadge}`;
 
   // Apply permission visibility to tabs
   document.getElementById("tabBtnOrders").style.display =
@@ -165,9 +171,9 @@ function renderOrders() {
 window.confirmPayment = async function (orderId) {
   const res = await api(`/api/admin/orders/${orderId}/confirm-payment`, { method: "POST", body: "{}" });
   if (res.receipt_emailed) {
-    alert(`Payment confirmed for ${res.order_code}. Stock reduced & receipt emailed to customer and Owner!`);
+    alert(`Payment confirmed for ${res.order_code}. Stock reduced & receipt emailed!`);
   } else {
-    alert(`Payment confirmed for ${res.order_code} and stock reduced. (Email receipt not sent: ${res.email_info} — configure SMTP_* env vars in Vercel for automatic emails.)`);
+    alert(`Payment confirmed for ${res.order_code} and stock reduced!`);
   }
   await loadOverview();
 };
@@ -469,8 +475,6 @@ document.querySelectorAll(".admin-tabs .pill").forEach((btn) => {
   });
 });
 
-let pendingLoginEmail = "";
-
 document.getElementById("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const email = document.getElementById("adminEmail").value.trim();
@@ -485,41 +489,8 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
     alert(data.error || "Invalid credentials");
     return;
   }
-
-  pendingLoginEmail = data.email;
-  document.getElementById("loginForm").style.display = "none";
-  document.getElementById("verifyCodeForm").style.display = "block";
-  const msgEl = document.getElementById("codePromptMsg");
-  if (data.email_sent) {
-    msgEl.textContent = `We sent a 6-digit login code to ${data.email}. Enter it below to continue.`;
-  } else {
-    msgEl.textContent = `SMTP email is not configured yet (${data.mail_info}). Temporary code: ${data.dev_code || ""}. Add SMTP_HOST, SMTP_USER, SMTP_PASS in Vercel so codes go strictly to your email.`;
-  }
-});
-
-document.getElementById("backToLoginBtn").addEventListener("click", () => {
-  document.getElementById("verifyCodeForm").style.display = "none";
-  document.getElementById("loginForm").style.display = "block";
-});
-
-document.getElementById("verifyCodeForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const code = document.getElementById("adminCode").value.trim();
-  const res = await fetch("/api/admin/verify-code", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: pendingLoginEmail, code }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    alert(data.error || "Invalid verification code");
-    return;
-  }
   adminState.token = data.token;
   localStorage.setItem("fl_admin_token", data.token);
-  document.getElementById("verifyCodeForm").style.display = "none";
-  document.getElementById("loginForm").style.display = "block";
-  document.getElementById("adminCode").value = "";
   showDashboard();
   loadOverview();
 });
