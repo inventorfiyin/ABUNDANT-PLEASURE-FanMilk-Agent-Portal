@@ -1298,6 +1298,10 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
             conn.close()
 
 
+class handler(WholesaleHandler):
+    pass
+
+
 def run_server(port=8080):
     init_db()
     os.makedirs(STATIC_DIR, exist_ok=True)

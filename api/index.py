@@ -10,5 +10,7 @@ from server import WholesaleHandler
 
 init_db()
 
-# Vercel Python Serverless Function entrypoint
-handler = WholesaleHandler
+
+class handler(WholesaleHandler):
+    """Vercel Python Serverless Function entrypoint."""
+    pass
