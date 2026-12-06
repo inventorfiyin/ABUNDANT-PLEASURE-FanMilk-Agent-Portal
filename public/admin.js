@@ -1,5 +1,5 @@
 const adminState = {
-  token: sessionStorage.getItem("fl_admin_token") || "",
+  token: localStorage.getItem("fl_admin_token") || "",
   data: null,
 };
 
@@ -43,7 +43,7 @@ async function api(url, options = {}) {
     },
   });
   if (res.status === 401) {
-    sessionStorage.removeItem("fl_admin_token");
+    localStorage.removeItem("fl_admin_token");
     adminState.token = "";
     showLogin();
     throw new Error("Unauthorized");
@@ -475,13 +475,13 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
     return;
   }
   adminState.token = data.token;
-  sessionStorage.setItem("fl_admin_token", data.token);
+  localStorage.setItem("fl_admin_token", data.token);
   showDashboard();
   loadOverview();
 });
 
 document.getElementById("logoutBtn").addEventListener("click", () => {
-  sessionStorage.removeItem("fl_admin_token");
+  localStorage.removeItem("fl_admin_token");
   adminState.token = "";
   showLogin();
 });

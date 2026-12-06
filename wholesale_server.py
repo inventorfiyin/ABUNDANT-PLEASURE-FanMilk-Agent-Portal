@@ -21,7 +21,7 @@ ADMIN_ROUTE = os.environ.get("ADMIN_ROUTE", "/ap-admin-portal-9482")
 ADMIN_SECRET = os.environ.get("ADMIN_SECRET", "abundant-pleasure-hmac-secret-2026").encode("utf-8")
 
 
-def create_admin_token(admin_id: int, ttl_seconds: int = 86400) -> str:
+def create_admin_token(admin_id: int, ttl_seconds: int = 2592000) -> str:
     exp = int(time.time()) + ttl_seconds
     payload = f"{admin_id}:{exp}"
     sig = hmac.new(ADMIN_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
