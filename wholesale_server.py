@@ -5,9 +5,11 @@ import json
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
 import time
 from datetime import datetime
+from email.message import EmailMessage
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -43,6 +45,82 @@ def verify_admin_token(token: str):
         return int(admin_id_s)
     except Exception:
         return None
+
+
+def smtp_configured():
+    return bool(
+        os.environ.get("SMTP_HOST", "").strip()
+        and os.environ.get("SMTP_USER", "").strip()
+        and os.environ.get("SMTP_PASS", "").strip()
+    )
+
+
+def send_email(to_emails, subject, text_body):
+    host = os.environ.get("SMTP_HOST", "").strip()
+    port = int(os.environ.get("SMTP_PORT", "587") or "587")
+    user = os.environ.get("SMTP_USER", "").strip()
+    password = os.environ.get("SMTP_PASS", "").strip()
+    sender = os.environ.get("SMTP_FROM", "").strip() or user
+
+    recipients = [e.strip() for e in (to_emails if isinstance(to_emails, list) else [to_emails]) if e and e.strip()]
+    if not recipients:
+        return False, "No recipient email"
+    if not (host and user and password):
+        return False, "SMTP not configured"
+
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = sender
+        msg["To"] = ", ".join(dict.fromkeys(recipients))
+        msg.set_content(text_body)
+
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=15) as s:
+                s.login(user, password)
+                s.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as s:
+                s.starttls()
+                s.login(user, password)
+                s.send_message(msg)
+        return True, "sent"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def build_receipt_email(order, items, settings, confirmed_at):
+    currency = settings.get("currency_symbol", "₦")
+    biz = settings.get("business_name", "ABUNDANT PLEASURE")
+    lines = [
+        f"{biz} — OFFICIAL PAYMENT RECEIPT",
+        "=" * 48,
+        f"Order Code:       {order['order_code']}",
+        f"Confirmed At:     {confirmed_at}",
+        f"Agent / Business: {order['business_name']}",
+        f"Email:            {order['email']}",
+        f"Phone:            {order['phone']}",
+        f"Delivery Address: {order['location']}",
+        f"Transfer Ref:     {order['payment_reference'] or 'Bank Transfer'}",
+        "",
+        "ITEMS PURCHASED:",
+        "-" * 48,
+    ]
+    for it in items:
+        pack = it.get("pack_label") or it.get("unit") or "Unit"
+        lines.append(
+            f"- {it['quantity']} x {it['name']} ({pack}) @ {currency}{float(it['price']):,.2f} = {currency}{float(it['line_total']):,.2f}"
+        )
+    lines.extend(
+        [
+            "-" * 48,
+            f"TOTAL PAID: {currency}{float(order['total_amount']):,.2f}",
+            f"Bank: {settings.get('bank_name', '')} | {settings.get('account_name', '')} ({settings.get('account_number', '')})",
+            "",
+            f"Thank you for your business! Contact: {settings.get('contact_phone', '')}",
+        ]
+    )
+    return "\n".join(lines)
 
 
 def log_audit(conn, admin, action, target="", details=""):
@@ -441,6 +519,81 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                     self.send_json({"error": "Invalid email, PIN, or disabled account"}, HTTPStatus.UNAUTHORIZED)
                     return
 
+                code = f"{secrets.randbelow(1000000):06d}"
+                expires_at = int(time.time()) + 600
+                conn.execute(
+                    "UPDATE admin_login_codes SET used = 1 WHERE LOWER(email) = ? AND used = 0",
+                    (email,),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO admin_login_codes (admin_id, email, code, expires_at, used, created_at)
+                    VALUES (?, ?, ?, ?, 0, ?)
+                    """,
+                    (user["id"], user["email"], code, expires_at, now_iso()),
+                )
+                sent, mail_info = send_email(
+                    user["email"],
+                    "ABUNDANT PLEASURE Admin Login Code",
+                    f"Hello {user['name']},\n\nYour 6-digit Admin login verification code is: {code}\n\nThis code expires in 10 minutes.",
+                )
+                log_audit(
+                    conn,
+                    {"email": user["email"], "name": user["name"], "role": user["role"]},
+                    "LOGIN_CODE_SENT",
+                    user["email"],
+                    f"Email sent={sent} ({mail_info})",
+                )
+                conn.commit()
+                resp = {
+                    "requires_code": True,
+                    "email": user["email"],
+                    "email_sent": sent,
+                    "mail_info": mail_info,
+                }
+                if not smtp_configured():
+                    resp["dev_code"] = code
+                self.send_json(resp)
+            finally:
+                conn.close()
+            return
+
+        if path == "/api/admin/verify-code":
+            email = str(body.get("email", "")).strip().lower()
+            code = str(body.get("code", "")).strip()
+            if not email or not code:
+                self.send_json({"error": "Email and verification code are required"}, HTTPStatus.BAD_REQUEST)
+                return
+            conn = get_connection()
+            try:
+                user = conn.execute(
+                    "SELECT * FROM admin_users WHERE LOWER(email) = ?", (email,)
+                ).fetchone()
+                if not user or not user["is_active"]:
+                    self.send_json({"error": "Account not active"}, HTTPStatus.UNAUTHORIZED)
+                    return
+
+                row = conn.execute(
+                    """
+                    SELECT * FROM admin_login_codes
+                    WHERE LOWER(email) = ? AND used = 0
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (email,),
+                ).fetchone()
+                if not row or row["code"] != code or int(row["expires_at"]) < int(time.time()):
+                    log_audit(
+                        conn,
+                        {"email": user["email"], "name": user["name"], "role": user["role"]},
+                        "LOGIN_CODE_FAILED",
+                        user["email"],
+                        "Invalid or expired 6-digit code",
+                    )
+                    conn.commit()
+                    self.send_json({"error": "Invalid or expired verification code"}, HTTPStatus.UNAUTHORIZED)
+                    return
+
+                conn.execute("UPDATE admin_login_codes SET used = 1 WHERE id = ?", (row["id"],))
                 token = create_admin_token(user["id"])
                 admin_info = {
                     "id": user["id"],
@@ -449,7 +602,7 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                     "role": user["role"],
                     "permissions": json.loads(user["permissions_json"] or "[]"),
                 }
-                log_audit(conn, admin_info, "LOGIN_SUCCESS", user["email"], f"Role: {user['role']}")
+                log_audit(conn, admin_info, "LOGIN_SUCCESS", user["email"], f"Role: {user['role']} (2FA verified)")
                 conn.commit()
                 self.send_json({"token": token, "admin": admin_info})
             finally:
@@ -883,42 +1036,18 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
 
         conn = get_connection()
         try:
-            conn.execute("BEGIN IMMEDIATE")
             order = conn.execute(
                 "SELECT * FROM orders WHERE order_code = ?", (order_code,)
             ).fetchone()
             if not order:
-                conn.rollback()
                 self.send_json({"error": "Order not found"}, HTTPStatus.NOT_FOUND)
                 return
-
-            # Deduct stock when money is sent (once)
-            if not order["stock_deducted"]:
-                items = json.loads(order["items_json"])
-                for it in items:
-                    pieces = int(it.get("total_pieces", it["quantity"]))
-                    prod = conn.execute(
-                        "SELECT quantity_available, name FROM products WHERE id = ?",
-                        (int(it["product_id"]),),
-                    ).fetchone()
-                    if prod and prod["quantity_available"] < pieces:
-                        conn.rollback()
-                        self.send_json(
-                            {"error": f"Insufficient stock for {prod['name']} ({prod['quantity_available']} pcs left)"},
-                            HTTPStatus.CONFLICT,
-                        )
-                        return
-                    conn.execute(
-                        "UPDATE products SET quantity_available = quantity_available - ? WHERE id = ?",
-                        (pieces, int(it["product_id"])),
-                    )
 
             conn.execute(
                 """
                 UPDATE orders
                 SET payment_status = 'transfer_sent',
-                    payment_reference = ?,
-                    stock_deducted = 1
+                    payment_reference = ?
                 WHERE order_code = ?
                 """,
                 (ref or "Bank Transfer Sent", order_code),
@@ -934,9 +1063,22 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                         order_code,
                         f"We received your transfer notice for {order_code} (Ref: {ref or 'N/A'}). "
                         f"Our distributor admin is verifying the credit in the bank account now. "
-                        f"Once confirmed, we will contact you immediately here!",
+                        f"Once confirmed, your receipt will be emailed and stock updated!",
                         now_iso(),
                     ),
+                )
+            owner_row = conn.execute(
+                "SELECT email FROM admin_users WHERE role = 'owner' ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+            if owner_row:
+                settings = get_settings_dict(conn, include_pin=False)
+                currency = settings.get("currency_symbol", "₦")
+                send_email(
+                    owner_row["email"],
+                    f"New Bank Transfer Sent: {order_code}",
+                    f"Agent {order['business_name']} ({order['email']}) marked transfer sent for {order_code} "
+                    f"({currency}{float(order['total_amount']):,.2f}). Ref: {ref or 'N/A'}.\n"
+                    f"Please confirm in your Admin Portal once money lands in your bank account.",
                 )
             conn.commit()
             self.send_json({"ok": True, "order_code": order_code, "payment_status": "transfer_sent"})
@@ -1071,10 +1213,33 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
     def handle_admin_confirm_payment(self, order_id, admin):
         conn = get_connection()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
             if not order:
+                conn.rollback()
                 self.send_json({"error": "Order not found"}, HTTPStatus.NOT_FOUND)
                 return
+
+            items = json.loads(order["items_json"])
+            # Deduct stock once transfer is confirmed
+            if not order["stock_deducted"]:
+                for it in items:
+                    pieces = int(it.get("total_pieces", it["quantity"]))
+                    prod = conn.execute(
+                        "SELECT quantity_available, name FROM products WHERE id = ?",
+                        (int(it["product_id"]),),
+                    ).fetchone()
+                    if prod and prod["quantity_available"] < pieces:
+                        conn.rollback()
+                        self.send_json(
+                            {"error": f"Insufficient stock for {prod['name']} ({prod['quantity_available']} pcs left)"},
+                            HTTPStatus.CONFLICT,
+                        )
+                        return
+                    conn.execute(
+                        "UPDATE products SET quantity_available = quantity_available - ? WHERE id = ?",
+                        (pieces, int(it["product_id"])),
+                    )
 
             ts = now_iso()
             conn.execute(
@@ -1082,6 +1247,7 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 UPDATE orders
                 SET payment_status = 'confirmed',
                     order_status = CASE WHEN order_status = 'pending' THEN 'confirmed' ELSE order_status END,
+                    stock_deducted = 1,
                     confirmed_at = ?
                 WHERE id = ?
                 """,
@@ -1096,8 +1262,8 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
             currency = settings.get("currency_symbol", "₦")
             msg = (
                 f"PAYMENT CONFIRMED for {order['order_code']} ({currency}{order['total_amount']:,.0f})! "
-                f"Thank you, {order['business_name']}. Your ice cream order is now confirmed and scheduled "
-                f"for cold-chain delivery to {order['location']}. Contact: {settings.get('contact_phone')}."
+                f"Thank you, {order['business_name']}. Your receipt has been sent to {order['email']} "
+                f"and your order is scheduled for delivery to {order['location']}."
             )
             target_session = sess["session_id"] if sess else f"order-{order['order_code']}"
             conn.execute(
@@ -1107,15 +1273,41 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 """,
                 (target_session, order["order_code"], f"{admin['name']} (Admin)", msg, ts),
             )
+
+            # Send official receipt to customer AND copy to Owner email
+            owner_row = conn.execute(
+                "SELECT email FROM admin_users WHERE role = 'owner' ORDER BY id ASC LIMIT 1"
+            ).fetchone()
+            recipients = [order["email"]]
+            if owner_row and owner_row["email"]:
+                recipients.append(owner_row["email"])
+            if settings.get("contact_email"):
+                recipients.append(settings["contact_email"])
+
+            receipt_text = build_receipt_email(order, items, settings, ts)
+            email_sent, email_info = send_email(
+                recipients,
+                f"Official Receipt — {order['order_code']} ({settings.get('business_name', 'ABUNDANT PLEASURE')})",
+                receipt_text,
+            )
+
             log_audit(
                 conn,
                 admin,
                 "CONFIRM_PAYMENT",
                 order["order_code"],
-                f"Confirmed {currency}{order['total_amount']:,.0f} from {order['business_name']}",
+                f"Confirmed {currency}{order['total_amount']:,.0f} from {order['business_name']} | Stock deducted | Receipt email_sent={email_sent} ({email_info})",
             )
             conn.commit()
-            self.send_json({"ok": True, "order_code": order["order_code"], "contacted_session": target_session})
+            self.send_json(
+                {
+                    "ok": True,
+                    "order_code": order["order_code"],
+                    "contacted_session": target_session,
+                    "receipt_emailed": email_sent,
+                    "email_info": email_info,
+                }
+            )
         finally:
             conn.close()
 

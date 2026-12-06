@@ -39,7 +39,18 @@
           <label for="adminPin">PIN / Password</label>
           <input id="adminPin" type="password" placeholder="Default Owner PIN: owner123" required />
         </div>
-        <button type="submit" class="btn btn-navy" style="width:100%;">Unlock Admin Dashboard</button>
+        <button type="submit" class="btn btn-navy" style="width:100%;">Send Login Code to Email</button>
+      </form>
+      <form id="verifyCodeForm" style="display:none;margin-top:14px;">
+        <p id="codePromptMsg" style="font-size:0.86rem;color:var(--navy);margin-bottom:10px;"></p>
+        <div class="form-group">
+          <label for="adminCode">6-Digit Email Verification Code</label>
+          <input id="adminCode" type="text" maxlength="6" placeholder="123456" required />
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button type="submit" class="btn btn-primary" style="flex:1;">Verify &amp; Open Admin</button>
+          <button type="button" id="backToLoginBtn" class="btn btn-light btn-sm">Back</button>
+        </div>
       </form>
     </section>
 
