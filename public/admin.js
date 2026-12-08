@@ -495,13 +495,13 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
   loadOverview();
 });
 
-// Live auto-refresh every 6 seconds so new bank transfer orders appear immediately
+// Live auto-refresh every 12 seconds when tab is visible
 setInterval(() => {
-  if (!adminState.token) return;
+  if (!adminState.token || document.hidden) return;
   const activeTag = document.activeElement?.tagName;
   if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
   loadOverview().catch(() => {});
-}, 6000);
+}, 12000);
 
 document.getElementById("logoutBtn").addEventListener("click", () => {
   localStorage.removeItem("fl_admin_token");

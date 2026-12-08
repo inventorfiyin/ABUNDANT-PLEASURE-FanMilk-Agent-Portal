@@ -5,9 +5,12 @@ const state = {
   selectedCategoryId: "all",
   searchQuery: "",
   cart: JSON.parse(localStorage.getItem("fl_cart") || "[]"),
-  sessionId: localStorage.getItem("fl_chat_session") || `sess-${Math.random().toString(36).slice(2, 10)}`,
+  sessionId:
+    localStorage.getItem("fl_chat_session") ||
+    (window.crypto?.randomUUID ? `sess-${crypto.randomUUID()}` : `sess-${Math.random().toString(36).slice(2, 12)}`),
   activeOrderCode: localStorage.getItem("fl_active_order") || "",
   activeTrackingToken: localStorage.getItem("fl_tracking_token") || "",
+  latestConfirmedOrder: null,
   pollTimer: null,
 };
 
@@ -286,10 +289,73 @@ function showPaymentView(orderCode, totalAmount, bank) {
   startOrderPolling(orderCode);
 }
 
+function downloadReceiptPdf(order) {
+  if (!order) return;
+  const meta = order.receipt_meta || {};
+  const sym = meta.currency_symbol || state.settings.currency_symbol || "₦";
+  const biz = meta.business_name || state.settings.business_name || "ABUNDANT PLEASURE";
+  const rowsHtml = (order.items || [])
+    .map(
+      (i) => `
+      <tr>
+        <td>${escapeHtml(i.name)}</td>
+        <td>${escapeHtml(i.pack_label || i.unit || "")}</td>
+        <td>${i.quantity}</td>
+        <td>${sym}${Number(i.price || 0).toLocaleString()}</td>
+        <td><strong>${sym}${Number(i.line_total || 0).toLocaleString()}</strong></td>
+      </tr>`
+    )
+    .join("");
+
+  const w = window.open("", "_blank");
+  if (!w) {
+    alert("Please allow pop-ups to download your PDF receipt.");
+    return;
+  }
+  w.document.write(`<!DOCTYPE html><html><head><title>Receipt ${escapeHtml(order.order_code)}</title>
+    <style>
+      body{font-family:Segoe UI,Arial,sans-serif;padding:32px;color:#0f2544;max-width:760px;margin:0 auto;}
+      .hdr{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f2544;padding-bottom:14px;margin-bottom:18px;}
+      .badge{background:#d1fae5;color:#065f46;padding:5px 12px;border-radius:999px;font-weight:700;font-size:12px;}
+      .meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px;margin-bottom:18px;background:#f8fafc;padding:14px;border-radius:10px;}
+      table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:16px;}
+      th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:left;}
+      th{background:#f1f5f9;}
+      .total{font-size:18px;font-weight:800;text-align:right;margin-top:8px;}
+      .foot{margin-top:24px;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:10px;}
+    </style></head><body>
+    <div class="hdr">
+      <div>
+        <h1 style="margin:0;font-size:20px;">${escapeHtml(biz)}</h1>
+        <div style="font-size:12px;color:#64748b;">Official Wholesale Payment Receipt</div>
+      </div>
+      <span class="badge">PAYMENT CONFIRMED</span>
+    </div>
+    <div class="meta">
+      <div><strong>Order Code:</strong> ${escapeHtml(order.order_code)}</div>
+      <div><strong>Confirmed At:</strong> ${escapeHtml(order.confirmed_at || order.created_at || "")}</div>
+      <div><strong>Agent / Business:</strong> ${escapeHtml(order.business_name)}</div>
+      <div><strong>Transfer Ref:</strong> ${escapeHtml(order.payment_reference || "Bank Transfer")}</div>
+      <div><strong>Bank:</strong> ${escapeHtml(meta.bank_name || "")} (${escapeHtml(meta.account_name || "")})</div>
+      <div><strong>Fulfillment:</strong> ${escapeHtml((order.order_status || "").toUpperCase())}</div>
+    </div>
+    <table>
+      <thead><tr><th>Product</th><th>Pack</th><th>Qty</th><th>Unit Price</th><th>Line Total</th></tr></thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+    <div class="total">TOTAL PAID: ${sym}${Number(order.total_amount || 0).toLocaleString()}</div>
+    <div class="foot">
+      Independent Registered Distributor Portal — Contact: ${escapeHtml(meta.contact_phone || "")}. Keep this receipt for your records.
+    </div>
+    <script>window.onload=function(){window.print();};</script>
+    </body></html>`);
+  w.document.close();
+}
+
 function startOrderPolling(orderCode) {
   if (state.pollTimer) clearInterval(state.pollTimer);
   const check = async () => {
-    if (!orderCode) return;
+    if (!orderCode || document.hidden) return;
     try {
       const res = await fetch(
         `/api/orders/status?order_code=${encodeURIComponent(orderCode)}&tracking_token=${encodeURIComponent(state.activeTrackingToken)}`
@@ -300,6 +366,7 @@ function startOrderPolling(orderCode) {
       pill.className = `status-pill status-${order.payment_status}`;
       pill.textContent = order.payment_status.replaceAll("_", " ");
       if (order.payment_status === "confirmed") {
+        state.latestConfirmedOrder = order;
         document.getElementById("confirmedBanner").style.display = "block";
         document.getElementById("transferConfirmBox").style.display = "none";
         loadChat();
@@ -310,7 +377,7 @@ function startOrderPolling(orderCode) {
     }
   };
   check();
-  state.pollTimer = setInterval(check, 4000);
+  state.pollTimer = setInterval(check, 8000);
 }
 
 // Chat Logic
@@ -441,18 +508,33 @@ document.getElementById("trackOrderBtn").addEventListener("click", async () => {
     return;
   }
   const { order } = await res.json();
+  state.latestConfirmedOrder = order.payment_status === "confirmed" ? order : state.latestConfirmedOrder;
   out.style.display = "block";
   out.innerHTML = `
     <div style="background:#f8fafc;padding:12px;border-radius:10px;display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;">
       <div>
         <strong>${escapeHtml(order.order_code)}</strong> — ${escapeHtml(order.business_name)} (${fmtMoney(order.total_amount)})
       </div>
-      <div style="display:flex;gap:8px;">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <span class="status-pill status-${escapeHtml(order.payment_status)}">Payment: ${escapeHtml(order.payment_status.replaceAll("_", " "))}</span>
         <span class="status-pill status-${escapeHtml(order.order_status)}">Order: ${escapeHtml(order.order_status)}</span>
+        ${
+          order.payment_status === "confirmed"
+            ? `<button id="trackDownloadReceiptBtn" type="button" class="btn btn-navy btn-sm">Download Receipt (PDF)</button>`
+            : ""
+        }
       </div>
     </div>
   `;
+  if (order.payment_status === "confirmed") {
+    document.getElementById("trackDownloadReceiptBtn")?.addEventListener("click", () => downloadReceiptPdf(order));
+  }
+});
+
+document.getElementById("downloadReceiptBtn")?.addEventListener("click", () => {
+  if (state.latestConfirmedOrder) {
+    downloadReceiptPdf(state.latestConfirmedOrder);
+  }
 });
 
 document.getElementById("chatFab").addEventListener("click", () => {

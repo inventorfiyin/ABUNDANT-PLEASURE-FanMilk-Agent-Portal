@@ -261,12 +261,12 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
         # Keep console output clean
         pass
 
-    def send_json(self, payload, status=HTTPStatus.OK):
+    def send_json(self, payload, status=HTTPStatus.OK, cache_control="no-store"):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -354,7 +354,8 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                         "settings": settings,
                         "categories": categories,
                         "products": products,
-                    }
+                    },
+                    cache_control="public, s-maxage=15, stale-while-revalidate=45",
                 )
             finally:
                 conn.close()
@@ -383,15 +384,24 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 if not (token_ok or email_ok):
                     self.send_json({"error": "Order not found or verification failed"}, HTTPStatus.NOT_FOUND)
                     return
+                settings = get_settings_dict(conn, include_pin=False)
                 safe_order = {
                     "order_code": row["order_code"],
                     "business_name": row["business_name"],
                     "total_amount": row["total_amount"],
                     "payment_status": row["payment_status"],
                     "order_status": row["order_status"],
+                    "payment_reference": row["payment_reference"] if row["payment_status"] == "confirmed" else "",
                     "created_at": row["created_at"],
                     "confirmed_at": row["confirmed_at"],
                     "items": json.loads(row["items_json"]),
+                    "receipt_meta": {
+                        "business_name": settings.get("business_name", "ABUNDANT PLEASURE"),
+                        "bank_name": settings.get("bank_name", ""),
+                        "account_name": settings.get("account_name", ""),
+                        "contact_phone": settings.get("contact_phone", ""),
+                        "currency_symbol": settings.get("currency_symbol", "₦"),
+                    } if row["payment_status"] == "confirmed" else None,
                 }
                 self.send_json({"order": safe_order})
             finally:
@@ -1067,9 +1077,9 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 },
                 HTTPStatus.CREATED,
             )
-        except Exception as exc:
+        except Exception:
             conn.rollback()
-            self.send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            self.send_json({"error": "Could not create order. Please try again."}, HTTPStatus.INTERNAL_SERVER_ERROR)
         finally:
             conn.close()
 

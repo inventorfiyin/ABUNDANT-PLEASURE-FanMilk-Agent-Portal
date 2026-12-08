@@ -429,6 +429,11 @@ def init_db(force=False):
             locked_until INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL DEFAULT 0
         );
+
+        CREATE INDEX IF NOT EXISTS idx_orders_code ON orders(order_code);
+        CREATE INDEX IF NOT EXISTS idx_orders_email ON orders(email);
+        CREATE INDEX IF NOT EXISTS idx_chat_session ON chat_messages(session_id);
+        CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category_id, is_active);
         """
     )
 
