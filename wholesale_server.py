@@ -2,6 +2,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import secrets
@@ -14,13 +15,48 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from db import ALL_PERMISSIONS, get_connection, hash_pin, init_db
+from db import ALL_PERMISSIONS, get_connection, hash_pin, init_db, verify_pin
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "public")
 UPLOAD_DIR = "/tmp/uploads" if os.environ.get("VERCEL") else os.path.join(STATIC_DIR, "images", "uploads")
 ADMIN_ROUTE = os.environ.get("ADMIN_ROUTE", "/ap-admin-portal-9482")
-ADMIN_SECRET = os.environ.get("ADMIN_SECRET", "abundant-pleasure-hmac-secret-2026").encode("utf-8")
+
+_raw_secret = (
+    os.environ.get("ADMIN_SECRET", "").strip()
+    or os.environ.get("TURSO_AUTH_TOKEN", "").strip()
+)
+if _raw_secret:
+    ADMIN_SECRET = hashlib.sha256(f"ap-hmac:{_raw_secret}".encode("utf-8")).digest()
+else:
+    ADMIN_SECRET = secrets.token_bytes(32)
+
+
+def is_safe_image_url(url: str) -> bool:
+    u = url.strip()
+    if not u:
+        return True
+    if u.startswith("/images/") and ".." not in u:
+        return True
+    return u.startswith("https://")
+
+
+def parse_positive_int(val, min_v=1, max_v=100000):
+    if isinstance(val, bool):
+        raise ValueError("Boolean not allowed")
+    n = int(val)
+    if n < min_v or n > max_v:
+        raise ValueError(f"Must be between {min_v} and {max_v}")
+    return n
+
+
+def parse_non_neg_float(val, max_v=100000000.0):
+    if isinstance(val, bool):
+        raise ValueError("Boolean not allowed")
+    f = float(val)
+    if not math.isfinite(f) or f < 0 or f > max_v:
+        raise ValueError("Invalid numeric value")
+    return f
 
 
 def create_admin_token(admin_id: int, ttl_seconds: int = 2592000) -> str:
@@ -176,9 +212,9 @@ def generate_ai_reply(conn, user_message, order_code=""):
                 }
                 p_desc = status_map.get(order["payment_status"], order["payment_status"])
                 return (
-                    f"Order {order['order_code']} for {order['business_name']} "
-                    f"({currency}{order['total_amount']:,.0f}) is currently {p_desc}. "
-                    f"Fulfillment status: {order['order_status'].upper()}."
+                    f"Order {order['order_code']} is currently {p_desc}. "
+                    f"Fulfillment status: {order['order_status'].upper()}. "
+                    f"(For full item details, use the Order Tracker below with your registered email.)"
                 )
 
     if any(w in msg for w in ["bank", "account", "transfer", "pay", "paystack"]):
@@ -231,6 +267,9 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
         self.wfile.write(body)
 
@@ -323,8 +362,13 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
 
         if path == "/api/orders/status":
             order_code = (qs.get("order_code", [""])[0]).strip().upper()
-            if not order_code:
-                self.send_json({"error": "order_code required"}, HTTPStatus.BAD_REQUEST)
+            email = (qs.get("email", [""])[0]).strip().lower()
+            tracking_token = (qs.get("tracking_token", [""])[0]).strip()
+            if not order_code or (not email and not tracking_token):
+                self.send_json(
+                    {"error": "order_code and your registered email (or tracking_token) are required"},
+                    HTTPStatus.BAD_REQUEST,
+                )
                 return
             conn = get_connection()
             try:
@@ -334,9 +378,22 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 if not row:
                     self.send_json({"error": "Order not found"}, HTTPStatus.NOT_FOUND)
                     return
-                order = dict(row)
-                order["items"] = json.loads(order["items_json"])
-                self.send_json({"order": order})
+                token_ok = bool(tracking_token and row["tracking_token"] and hmac.compare_digest(tracking_token, row["tracking_token"]))
+                email_ok = bool(email and row["email"].lower() == email)
+                if not (token_ok or email_ok):
+                    self.send_json({"error": "Order not found or verification failed"}, HTTPStatus.NOT_FOUND)
+                    return
+                safe_order = {
+                    "order_code": row["order_code"],
+                    "business_name": row["business_name"],
+                    "total_amount": row["total_amount"],
+                    "payment_status": row["payment_status"],
+                    "order_status": row["order_status"],
+                    "created_at": row["created_at"],
+                    "confirmed_at": row["confirmed_at"],
+                    "items": json.loads(row["items_json"]),
+                }
+                self.send_json({"order": safe_order})
             finally:
                 conn.close()
             return
@@ -505,20 +562,55 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 return
             conn = get_connection()
             try:
+                now_ts = int(time.time())
+                rate_key = f"login:{email}"
+                attempt = conn.execute(
+                    "SELECT failures, locked_until FROM login_attempts WHERE key = ?",
+                    (rate_key,),
+                ).fetchone()
+                if attempt and int(attempt["locked_until"]) > now_ts:
+                    wait_min = max(1, (int(attempt["locked_until"]) - now_ts + 59) // 60)
+                    self.send_json(
+                        {"error": f"Too many failed login attempts. Try again in {wait_min} minute(s)."},
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                    )
+                    return
+
                 user = conn.execute(
                     "SELECT * FROM admin_users WHERE LOWER(email) = ?", (email,)
                 ).fetchone()
-                if not user or not user["is_active"] or user["pin_hash"] != hash_pin(pin):
+                if not user or not user["is_active"] or not verify_pin(pin, user["pin_hash"]):
+                    fails = (int(attempt["failures"]) if attempt else 0) + 1
+                    locked_until = now_ts + 900 if fails >= 5 else 0
+                    conn.execute(
+                        """
+                        INSERT INTO login_attempts (key, failures, locked_until, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(key) DO UPDATE SET
+                            failures = excluded.failures,
+                            locked_until = excluded.locked_until,
+                            updated_at = excluded.updated_at
+                        """,
+                        (rate_key, fails, locked_until, now_ts),
+                    )
                     log_audit(
                         conn,
                         {"email": email, "name": email, "role": "unknown"},
                         "LOGIN_FAILED",
                         email,
-                        "Invalid credentials or disabled account",
+                        f"Invalid credentials or disabled account (attempt {fails})",
                     )
                     conn.commit()
                     self.send_json({"error": "Invalid email, PIN, or disabled account"}, HTTPStatus.UNAUTHORIZED)
                     return
+
+                # Reset lockout counter & upgrade legacy SHA-256 hash to salted scrypt
+                conn.execute("DELETE FROM login_attempts WHERE key = ?", (rate_key,))
+                if not str(user["pin_hash"]).startswith("scrypt:"):
+                    conn.execute(
+                        "UPDATE admin_users SET pin_hash = ? WHERE id = ?",
+                        (hash_pin(pin), user["id"]),
+                    )
 
                 token = create_admin_token(user["id"])
                 admin_info = {
@@ -802,6 +894,7 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
         items = body.get("items", [])
         save_regular = bool(body.get("save_as_regular", True))
         session_id = str(body.get("session_id", "")).strip()
+        idempotency_key = str(body.get("idempotency_key", "")).strip()[:64]
 
         if not all([business_name, email, phone, location]) or not isinstance(items, list) or not items:
             self.send_json(
@@ -812,20 +905,44 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
 
         conn = get_connection()
         try:
+            if idempotency_key:
+                existing_order = conn.execute(
+                    "SELECT order_code, total_amount, tracking_token FROM orders WHERE idempotency_key = ?",
+                    (idempotency_key,),
+                ).fetchone()
+                if existing_order:
+                    settings = get_settings_dict(conn, include_pin=False)
+                    self.send_json(
+                        {
+                            "order_code": existing_order["order_code"],
+                            "tracking_token": existing_order["tracking_token"],
+                            "total_amount": existing_order["total_amount"],
+                            "bank_details": {
+                                "bank_name": settings.get("bank_name"),
+                                "account_name": settings.get("account_name"),
+                                "account_number": settings.get("account_number"),
+                                "currency_symbol": settings.get("currency_symbol"),
+                            },
+                        },
+                        HTTPStatus.OK,
+                    )
+                    return
+
             conn.execute("BEGIN IMMEDIATE")
             order_items = []
             total = 0.0
 
             for item in items:
-                pid = int(item.get("product_id", 0))
-                qty = int(item.get("quantity", 0))
+                try:
+                    pid = parse_positive_int(item.get("product_id", 0), 1, 1000000)
+                    qty = parse_positive_int(item.get("quantity", 0), 1, 10000)
+                except (ValueError, TypeError):
+                    conn.rollback()
+                    self.send_json({"error": "Invalid item quantity (must be integer >= 1)"}, HTTPStatus.BAD_REQUEST)
+                    return
                 pack_mode = str(item.get("pack_mode", "piece")).lower()
                 if pack_mode not in ("piece", "bag"):
                     pack_mode = "piece"
-                if pid <= 0 or qty <= 0:
-                    conn.rollback()
-                    self.send_json({"error": "Invalid item quantity (minimum 1)"}, HTTPStatus.BAD_REQUEST)
-                    return
 
                 prod = conn.execute(
                     "SELECT * FROM products WHERE id = ? AND is_active = 1", (pid,)
@@ -894,12 +1011,13 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
 
             last_row = conn.execute("SELECT COALESCE(MAX(id), 0) AS max_id FROM orders").fetchone()
             order_code = f"ORD-{1001 + last_row['max_id']}"
+            tracking_token = secrets.token_urlsafe(16)
 
             conn.execute(
                 """
                 INSERT INTO orders
-                    (order_code, customer_id, business_name, email, phone, location, items_json, total_amount, payment_status, order_status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_transfer', 'pending', ?)
+                    (order_code, customer_id, business_name, email, phone, location, items_json, total_amount, payment_status, order_status, tracking_token, idempotency_key, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'awaiting_transfer', 'pending', ?, ?, ?)
                 """,
                 (
                     order_code,
@@ -910,6 +1028,8 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                     location,
                     json.dumps(order_items),
                     total,
+                    tracking_token,
+                    idempotency_key,
                     ts,
                 ),
             )
@@ -925,7 +1045,7 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                     (
                         session_id,
                         order_code,
-                        f"Order {order_code} created for {business_name} ({currency}{total:,.0f}). "
+                        f"Order {order_code} created ({currency}{total:,.0f}). "
                         f"Please transfer directly to {settings.get('bank_name')} — {settings.get('account_number')} "
                         f"({settings.get('account_name')}) and click 'I Have Sent the Transfer'.",
                         ts,
@@ -936,6 +1056,7 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
             self.send_json(
                 {
                     "order_code": order_code,
+                    "tracking_token": tracking_token,
                     "total_amount": total,
                     "bank_details": {
                         "bank_name": settings.get("bank_name"),
@@ -954,10 +1075,12 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
 
     def handle_mark_transferred(self, body):
         order_code = str(body.get("order_code", "")).strip().upper()
-        ref = str(body.get("payment_reference", "")).strip()
+        ref = str(body.get("payment_reference", "")).strip()[:120]
         session_id = str(body.get("session_id", "")).strip()
-        if not order_code:
-            self.send_json({"error": "order_code required"}, HTTPStatus.BAD_REQUEST)
+        tracking_token = str(body.get("tracking_token", "")).strip()
+        email = str(body.get("email", "")).strip().lower()
+        if not order_code or (not tracking_token and not email):
+            self.send_json({"error": "order_code and verification token or email required"}, HTTPStatus.BAD_REQUEST)
             return
 
         conn = get_connection()
@@ -967,6 +1090,16 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
             ).fetchone()
             if not order:
                 self.send_json({"error": "Order not found"}, HTTPStatus.NOT_FOUND)
+                return
+
+            token_ok = bool(tracking_token and order["tracking_token"] and hmac.compare_digest(tracking_token, order["tracking_token"]))
+            email_ok = bool(email and order["email"].lower() == email)
+            if not (token_ok or email_ok):
+                self.send_json({"error": "Order verification failed"}, HTTPStatus.FORBIDDEN)
+                return
+
+            if order["payment_status"] in ("confirmed", "rejected"):
+                self.send_json({"error": f"Order is already {order['payment_status']}"}, HTTPStatus.CONFLICT)
                 return
 
             conn.execute(
@@ -1049,17 +1182,19 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
 
     def handle_admin_create_product(self, body, admin):
         try:
-            category_id = int(body["category_id"])
+            category_id = parse_positive_int(body["category_id"], 1, 1000000)
             name = str(body["name"]).strip()
             sku = str(body["sku"]).strip().upper()
             unit = str(body.get("unit", "Sachet")).strip()
-            units_per_bag = max(1, int(body.get("units_per_bag", 1)))
-            price = float(body["price"])
-            qty = int(body.get("quantity_available", 0))
+            units_per_bag = parse_positive_int(body.get("units_per_bag", 1), 1, 10000)
+            price = parse_non_neg_float(body["price"])
+            qty = parse_positive_int(body.get("quantity_available", 0), 0, 10000000)
             min_qty = 1
             desc = str(body.get("description", "")).strip()
             badge = str(body.get("badge", "")).strip()
             image_url = str(body.get("image_url", "")).strip() or "/images/default-icecream.svg"
+            if not name or not sku or not is_safe_image_url(image_url):
+                raise ValueError("Invalid name, SKU, or image_url")
         except (KeyError, ValueError, TypeError):
             self.send_json({"error": "Missing or invalid product fields"}, HTTPStatus.BAD_REQUEST)
             return
@@ -1090,11 +1225,17 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 self.send_json({"error": "Product not found"}, HTTPStatus.NOT_FOUND)
                 return
 
-            new_price = float(body.get("price", existing["price"]))
-            new_qty = int(body.get("quantity_available", existing["quantity_available"]))
-            new_upb = max(1, int(body.get("units_per_bag", existing["units_per_bag"] or 1)))
-            new_active = int(body.get("is_active", existing["is_active"]))
-            new_img = str(body.get("image_url", existing["image_url"] or "/images/default-icecream.svg")).strip() or "/images/default-icecream.svg"
+            try:
+                new_price = parse_non_neg_float(body.get("price", existing["price"]))
+                new_qty = parse_positive_int(body.get("quantity_available", existing["quantity_available"]), 0, 10000000)
+                new_upb = parse_positive_int(body.get("units_per_bag", existing["units_per_bag"] or 1), 1, 10000)
+                new_active = 1 if int(body.get("is_active", existing["is_active"])) else 0
+                new_img = str(body.get("image_url", existing["image_url"] or "/images/default-icecream.svg")).strip() or "/images/default-icecream.svg"
+                if not is_safe_image_url(new_img):
+                    raise ValueError("Unsafe image URL")
+            except (ValueError, TypeError):
+                self.send_json({"error": "Invalid numeric or image_url field"}, HTTPStatus.BAD_REQUEST)
+                return
 
             conn.execute(
                 """
@@ -1146,39 +1287,50 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
                 self.send_json({"error": "Order not found"}, HTTPStatus.NOT_FOUND)
                 return
 
-            items = json.loads(order["items_json"])
-            # Deduct stock once transfer is confirmed
-            if not order["stock_deducted"]:
-                for it in items:
-                    pieces = int(it.get("total_pieces", it["quantity"]))
-                    prod = conn.execute(
-                        "SELECT quantity_available, name FROM products WHERE id = ?",
-                        (int(it["product_id"]),),
-                    ).fetchone()
-                    if prod and prod["quantity_available"] < pieces:
-                        conn.rollback()
-                        self.send_json(
-                            {"error": f"Insufficient stock for {prod['name']} ({prod['quantity_available']} pcs left)"},
-                            HTTPStatus.CONFLICT,
-                        )
-                        return
-                    conn.execute(
-                        "UPDATE products SET quantity_available = quantity_available - ? WHERE id = ?",
-                        (pieces, int(it["product_id"])),
-                    )
+            if order["payment_status"] in ("confirmed", "rejected"):
+                conn.rollback()
+                self.send_json({"error": f"Order already {order['payment_status']}"}, HTTPStatus.CONFLICT)
+                return
 
+            items = json.loads(order["items_json"])
             ts = now_iso()
-            conn.execute(
+
+            # Atomic state transition prevents double-confirmation race conditions
+            upd_order = conn.execute(
                 """
                 UPDATE orders
                 SET payment_status = 'confirmed',
                     order_status = CASE WHEN order_status = 'pending' THEN 'confirmed' ELSE order_status END,
                     stock_deducted = 1,
                     confirmed_at = ?
-                WHERE id = ?
+                WHERE id = ? AND payment_status NOT IN ('confirmed', 'rejected') AND stock_deducted = 0
                 """,
                 (ts, order_id),
             )
+            if upd_order.rowcount == 0:
+                conn.rollback()
+                self.send_json({"error": "Order was already confirmed or modified concurrently"}, HTTPStatus.CONFLICT)
+                return
+
+            # Atomic conditional stock deduction per item
+            for it in items:
+                pieces = int(it.get("total_pieces", it["quantity"]))
+                upd_prod = conn.execute(
+                    "UPDATE products SET quantity_available = quantity_available - ? WHERE id = ? AND quantity_available >= ?",
+                    (pieces, int(it["product_id"]), pieces),
+                )
+                if upd_prod.rowcount == 0:
+                    conn.rollback()
+                    # Roll back order status on Turso if stock check failed mid-loop
+                    conn.execute(
+                        "UPDATE orders SET payment_status = ?, stock_deducted = 0, confirmed_at = NULL WHERE id = ?",
+                        (order["payment_status"], order_id),
+                    )
+                    self.send_json(
+                        {"error": f"Insufficient stock for {it.get('name', 'item')}"},
+                        HTTPStatus.CONFLICT,
+                    )
+                    return
 
             sess = conn.execute(
                 "SELECT session_id FROM chat_messages WHERE order_code = ? ORDER BY id DESC LIMIT 1",
@@ -1240,6 +1392,12 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
     def handle_admin_order_status(self, order_id, body, admin):
         order_status = body.get("order_status")
         payment_status = body.get("payment_status")
+        if order_status is not None and order_status not in ("pending", "confirmed", "dispatched", "delivered"):
+            self.send_json({"error": "Invalid order_status"}, HTTPStatus.BAD_REQUEST)
+            return
+        if payment_status is not None and payment_status not in ("awaiting_transfer", "transfer_sent", "rejected"):
+            self.send_json({"error": "Invalid payment_status (use confirm-payment endpoint to confirm)"}, HTTPStatus.BAD_REQUEST)
+            return
         conn = get_connection()
         try:
             order = conn.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
@@ -1287,8 +1445,8 @@ class WholesaleHandler(SimpleHTTPRequestHandler):
             return
 
         ext = os.path.splitext(filename)[1].lower()
-        if ext not in {".png", ".jpg", ".jpeg", ".webp", ".svg"}:
-            self.send_json({"error": "Unsupported image format"}, HTTPStatus.BAD_REQUEST)
+        if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+            self.send_json({"error": "Unsupported image format (PNG, JPG, WEBP only)"}, HTTPStatus.BAD_REQUEST)
             return
 
         if "," in data_b64:

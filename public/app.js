@@ -7,6 +7,7 @@ const state = {
   cart: JSON.parse(localStorage.getItem("fl_cart") || "[]"),
   sessionId: localStorage.getItem("fl_chat_session") || `sess-${Math.random().toString(36).slice(2, 10)}`,
   activeOrderCode: localStorage.getItem("fl_active_order") || "",
+  activeTrackingToken: localStorage.getItem("fl_tracking_token") || "",
   pollTimer: null,
 };
 
@@ -290,7 +291,9 @@ function startOrderPolling(orderCode) {
   const check = async () => {
     if (!orderCode) return;
     try {
-      const res = await fetch(`/api/orders/status?order_code=${encodeURIComponent(orderCode)}`);
+      const res = await fetch(
+        `/api/orders/status?order_code=${encodeURIComponent(orderCode)}&tracking_token=${encodeURIComponent(state.activeTrackingToken)}`
+      );
       if (!res.ok) return;
       const { order } = await res.json();
       const pill = document.getElementById("payStatusPill");
@@ -361,6 +364,7 @@ document.getElementById("checkoutForm").addEventListener("submit", async (e) => 
     location: document.getElementById("customerLocation").value.trim(),
     save_as_regular: document.getElementById("saveRegular").checked,
     session_id: state.sessionId,
+    idempotency_key: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
     items: state.cart.map((i) => ({
       product_id: i.product_id,
       quantity: i.quantity,
@@ -379,6 +383,8 @@ document.getElementById("checkoutForm").addEventListener("submit", async (e) => 
     return;
   }
 
+  state.activeTrackingToken = data.tracking_token || "";
+  localStorage.setItem("fl_tracking_token", state.activeTrackingToken);
   showPaymentView(data.order_code, data.total_amount, data.bank_details);
   loadChat();
 });
@@ -390,6 +396,7 @@ document.getElementById("markTransferredBtn").addEventListener("click", async ()
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       order_code: state.activeOrderCode,
+      tracking_token: state.activeTrackingToken,
       payment_reference: ref,
       session_id: state.sessionId,
     }),
@@ -420,12 +427,17 @@ document.getElementById("newOrderBtn").addEventListener("click", () => {
 
 document.getElementById("trackOrderBtn").addEventListener("click", async () => {
   const code = document.getElementById("trackOrderInput").value.trim().toUpperCase();
+  const email = document.getElementById("trackEmailInput").value.trim().toLowerCase();
   const out = document.getElementById("trackOrderResult");
-  if (!code) return;
-  const res = await fetch(`/api/orders/status?order_code=${encodeURIComponent(code)}`);
+  if (!code || !email) {
+    out.style.display = "block";
+    out.innerHTML = `<span style="color:var(--berry);font-size:0.88rem;">Please enter both your Order Code and registered Agent Email.</span>`;
+    return;
+  }
+  const res = await fetch(`/api/orders/status?order_code=${encodeURIComponent(code)}&email=${encodeURIComponent(email)}`);
   if (!res.ok) {
     out.style.display = "block";
-    out.innerHTML = `<span style="color:var(--berry);font-size:0.88rem;">Order ${escapeHtml(code)} not found.</span>`;
+    out.innerHTML = `<span style="color:var(--berry);font-size:0.88rem;">Order ${escapeHtml(code)} not found or email does not match.</span>`;
     return;
   }
   const { order } = await res.json();

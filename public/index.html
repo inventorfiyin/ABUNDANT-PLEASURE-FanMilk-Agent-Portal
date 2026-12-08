@@ -60,10 +60,11 @@
     <section id="trackOrderSection" class="tracker-bar">
       <div>
         <strong>Track Existing Wholesale Order</strong>
-        <p style="font-size:0.84rem;color:var(--muted);">Enter your Order Code (e.g. ORD-1001) to check bank payment confirmation &amp; dispatch status.</p>
+        <p style="font-size:0.84rem;color:var(--muted);">Enter your Order Code and registered Agent Email to check bank payment confirmation &amp; dispatch status.</p>
       </div>
-      <div style="display:flex;gap:8px;align-items:center;min-width:290px;">
-        <input id="trackOrderInput" type="text" placeholder="ORD-1001" style="width:150px;" />
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:290px;">
+        <input id="trackOrderInput" type="text" placeholder="ORD-1001" style="width:130px;" />
+        <input id="trackEmailInput" type="email" placeholder="agent@business.com" style="width:200px;" />
         <button id="trackOrderBtn" class="btn btn-navy btn-sm">Check Status</button>
       </div>
       <div id="trackOrderResult" style="width:100%;display:none;"></div>
@@ -104,9 +105,13 @@
             <label for="customerLocation">Delivery Location / Address *</label>
             <textarea id="customerLocation" rows="2" required placeholder="Shop / depot address, city"></textarea>
           </div>
-          <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:14px;cursor:pointer;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:10px;cursor:pointer;">
             <input id="saveRegular" type="checkbox" checked style="width:auto;" />
             Save business details for fast repeat orders
+          </label>
+          <label style="display:flex;align-items:flex-start;gap:8px;font-size:0.8rem;color:var(--muted);margin-bottom:14px;cursor:pointer;">
+            <input id="legalConsent" type="checkbox" required style="width:auto;margin-top:3px;" />
+            <span>I agree to the <a href="#legalFooter" style="text-decoration:underline;color:var(--navy);">Terms of Sale, Cold-Chain Perishable Policy &amp; Privacy Notice</a>. I understand orders are confirmed only upon verified bank credit.</span>
           </label>
           <button type="submit" class="btn btn-primary" style="width:100%;">
             Place Order &amp; Get Bank Transfer Details
@@ -167,6 +172,23 @@
       <button type="submit" class="btn btn-primary btn-sm">Send</button>
     </form>
   </section>
+
+  <footer id="legalFooter" style="background:#0f2544;color:#cbd5e1;padding:28px 0;margin-top:40px;font-size:0.82rem;line-height:1.6;">
+    <div class="container" style="display:grid;gap:10px;">
+      <div>
+        <strong style="color:#fff;">Independent Distributor Notice:</strong>
+        ABUNDANT PLEASURE is an independent registered wholesale distributor portal and is not an official corporate website of FanMilk Plc or Danone. All product names, logos, and trademarks belong to their respective owners.
+      </div>
+      <div>
+        <strong style="color:#fff;">Terms of Sale &amp; Perishable Cold-Chain Policy:</strong>
+        Orders are fulfilled strictly upon verified direct bank transfer credit. Frozen dairy goods must be inspected at delivery; once accepted, perishable items are non-returnable. Maximum liability is strictly limited to the verified order amount paid.
+      </div>
+      <div>
+        <strong style="color:#fff;">Privacy Notice:</strong>
+        Business name, email, phone, and delivery address are collected solely for wholesale order fulfillment, dispatch, and official payment receipts, and are never sold or shared with other buyers.
+      </div>
+    </div>
+  </footer>
 
   <script src="/app.js"></script>
 </body>

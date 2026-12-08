@@ -1,6 +1,8 @@
 import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 import urllib.error
 import urllib.request
@@ -24,7 +26,23 @@ ALL_PERMISSIONS = [
 
 
 def hash_pin(pin: str) -> str:
-    return hashlib.sha256(pin.strip().encode("utf-8")).hexdigest()
+    salt = secrets.token_hex(16)
+    dk = hashlib.scrypt(pin.strip().encode("utf-8"), salt=salt.encode("utf-8"), n=16384, r=8, p=1)
+    return f"scrypt:{salt}:{dk.hex()}"
+
+
+def verify_pin(pin: str, stored_hash: str) -> bool:
+    pin_clean = pin.strip().encode("utf-8")
+    if stored_hash.startswith("scrypt:"):
+        try:
+            _, salt, expected_hex = stored_hash.split(":", 2)
+            dk = hashlib.scrypt(pin_clean, salt=salt.encode("utf-8"), n=16384, r=8, p=1)
+            return hmac.compare_digest(dk.hex(), expected_hex)
+        except Exception:
+            return False
+    # Backward-compatible verification for legacy unsalted SHA-256 hashes
+    legacy = hashlib.sha256(pin_clean).hexdigest()
+    return hmac.compare_digest(legacy, stored_hash)
 
 
 class TursoRow(dict):
@@ -67,11 +85,12 @@ def _from_hrana_val(cell):
 
 
 class TursoCursor:
-    def __init__(self, conn, rows=None, lastrowid=None):
+    def __init__(self, conn, rows=None, lastrowid=None, rowcount=0):
         self._conn = conn
         self._rows = rows or []
         self._idx = 0
         self.lastrowid = lastrowid
+        self.rowcount = rowcount
 
     def execute(self, sql, params=()):
         return self._conn.execute(sql, params)
@@ -151,7 +170,8 @@ class TursoConnection:
                 for r in res.get("rows", [])
             ]
             lrid = res.get("last_insert_rowid")
-            cursors.append(TursoCursor(self, parsed_rows, int(lrid) if lrid is not None else None))
+            rc = res.get("affected_row_count", 0)
+            cursors.append(TursoCursor(self, parsed_rows, int(lrid) if lrid is not None else None, int(rc or 0)))
         return cursors
 
     def cursor(self):
@@ -402,6 +422,13 @@ def init_db(force=False):
             used INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            key TEXT PRIMARY KEY,
+            failures INTEGER NOT NULL DEFAULT 0,
+            locked_until INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL DEFAULT 0
+        );
         """
     )
 
@@ -415,6 +442,10 @@ def init_db(force=False):
     order_cols = {r["name"] for r in cur.execute("PRAGMA table_info(orders)").fetchall()}
     if "stock_deducted" not in order_cols:
         cur.execute("ALTER TABLE orders ADD COLUMN stock_deducted INTEGER NOT NULL DEFAULT 0")
+    if "tracking_token" not in order_cols:
+        cur.execute("ALTER TABLE orders ADD COLUMN tracking_token TEXT DEFAULT ''")
+    if "idempotency_key" not in order_cols:
+        cur.execute("ALTER TABLE orders ADD COLUMN idempotency_key TEXT DEFAULT ''")
 
     # Ensure minimum order qty is 1 across all products
     cur.execute("UPDATE products SET min_order_qty = 1")
